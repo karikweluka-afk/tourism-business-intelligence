@@ -1,4 +1,4 @@
-import csv, io, ipaddress, os, re, socket, sqlite3, time
+import csv, io, ipaddress, json, os, re, socket, sqlite3, time
 from datetime import datetime, timezone
 from urllib.parse import urlparse, urljoin
 import requests
@@ -100,7 +100,7 @@ def create_audit(payload: AuditIn):
     score = round(100*sum(x["status"]=="pass" for x in findings)/len(findings))
     created = datetime.now(timezone.utc).isoformat()
     c=conn(); cur=c.execute("INSERT INTO audits(url,created_at,status_code,elapsed_ms,title,description,score,findings) VALUES(?,?,?,?,?,?,?,?)",
-       (final_url,created,status,elapsed,title,description,score,str(findings))); aid=cur.lastrowid; c.commit(); c.close()
+       (final_url,created,status,elapsed,title,description,score,json.dumps(findings))); aid=cur.lastrowid; c.commit(); c.close()
     return {"id":aid,"url":final_url,"created_at":created,"http_status":status,"elapsed_ms":elapsed,"title":title,"description":description,"score":score,"findings":findings}
 
 @app.get("/api/audits")
@@ -112,7 +112,7 @@ def list_audits():
 def get_audit(audit_id:int):
     c=conn(); row=c.execute("SELECT * FROM audits WHERE id=?",(audit_id,)).fetchone(); c.close()
     if not row: raise HTTPException(404,"Audit not found")
-    d=dict(row); d["findings"]=eval(d["findings"],{"__builtins__":{}}); return d
+    d=dict(row); d["findings"]=json.loads(d["findings"]); return d
 
 @app.get("/api/export.csv")
 def export_csv():
