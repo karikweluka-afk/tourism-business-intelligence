@@ -3,13 +3,19 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse, urljoin
 import requests
 from bs4 import BeautifulSoup
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, HttpUrl
 
 DB = os.getenv("DATABASE_PATH", "./data/tourism_bi.db")
 TIMEOUT = float(os.getenv("FETCH_TIMEOUT_SECONDS", "8"))
 MAX_BYTES = int(os.getenv("MAX_FETCH_BYTES", "1500000"))
+API_KEY = os.getenv("API_KEY", "development-key-change-me")
+
+def require_api_key(key):
+    import hmac
+    if not hmac.compare_digest(key or "", API_KEY):
+        raise HTTPException(401, "Valid x-api-key header required")
 app = FastAPI(title="Tourism Business Intelligence", version="1.0.0")
 
 def conn():
@@ -71,7 +77,8 @@ def home():
     return """<html><head><title>Tourism BI</title><style>body{font:16px system-ui;max-width:850px;margin:4rem auto;padding:0 1rem;background:#101820;color:#edf2f4}input,button{padding:12px;border-radius:8px}input{width:70%}a{color:#9bd1c7}</style></head><body><h1>Tourism Business Intelligence</h1><p>Audit a public tourism or hospitality website.</p><form id=f><input id=u type=url required placeholder=https://example.com><button>Run audit</button></form><pre id=o></pre><p><a href=/docs>API documentation</a> · <a href=/api/audits>Audit history</a></p><script>f.onsubmit=async e=>{e.preventDefault();o.textContent='Auditing…';let r=await fetch('/api/audits',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:u.value})});o.textContent=JSON.stringify(await r.json(),null,2)}</script></body></html>"""
 
 @app.post("/api/audits")
-def create_audit(payload: AuditIn):
+def create_audit(payload: AuditIn, x_api_key: str | None = Header(default=None)):
+    require_api_key(x_api_key)
     try:
         status, ctype, raw, elapsed, final_url = fetch_page(str(payload.url))
     except (ValueError, requests.RequestException) as e:
@@ -104,18 +111,21 @@ def create_audit(payload: AuditIn):
     return {"id":aid,"url":final_url,"created_at":created,"http_status":status,"elapsed_ms":elapsed,"title":title,"description":description,"score":score,"findings":findings}
 
 @app.get("/api/audits")
-def list_audits():
+def list_audits(x_api_key: str | None = Header(default=None)):
+    require_api_key(x_api_key)
     c=conn(); rows=c.execute("SELECT id,url,created_at,status_code,elapsed_ms,title,score FROM audits ORDER BY id DESC LIMIT 100").fetchall(); c.close()
     return [dict(x) for x in rows]
 
 @app.get("/api/audits/{audit_id}")
-def get_audit(audit_id:int):
+def get_audit(audit_id:int, x_api_key: str | None = Header(default=None)):
+    require_api_key(x_api_key)
     c=conn(); row=c.execute("SELECT * FROM audits WHERE id=?",(audit_id,)).fetchone(); c.close()
     if not row: raise HTTPException(404,"Audit not found")
     d=dict(row); d["findings"]=json.loads(d["findings"]); return d
 
 @app.get("/api/export.csv")
-def export_csv():
+def export_csv(x_api_key: str | None = Header(default=None)):
+    require_api_key(x_api_key)
     c=conn(); rows=c.execute("SELECT id,url,created_at,status_code,elapsed_ms,title,score FROM audits ORDER BY id DESC").fetchall(); c.close()
     out=io.StringIO(); w=csv.writer(out); w.writerow(["id","url","created_at","http_status","elapsed_ms","title","score"])
     for row in rows: w.writerow(list(row))
